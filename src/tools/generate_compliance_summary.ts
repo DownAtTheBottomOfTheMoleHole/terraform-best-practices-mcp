@@ -42,6 +42,66 @@ interface ComplianceStatus {
   warnings: number;
 }
 
+function extractComplianceMetricsFromJson(output: string): ComplianceStatus | undefined {
+  try {
+    const parsed = JSON.parse(output) as unknown;
+    const queue: unknown[] = [parsed];
+    let passed = 0;
+    let failed = 0;
+    let skipped = 0;
+    let warnings = 0;
+    let severityFailures = 0;
+    let severityWarnings = 0;
+
+    while (queue.length > 0) {
+      const current = queue.pop();
+      if (!current || typeof current !== "object") {
+        continue;
+      }
+
+      const entry = current as Record<string, unknown>;
+      const status = typeof entry.Status === "string" ? entry.Status.toUpperCase() : undefined;
+
+      if (status === "PASS") {
+        passed += 1;
+      } else if (status === "FAIL") {
+        failed += 1;
+      } else if (status === "SKIP" || status === "SKIPPED") {
+        skipped += 1;
+      } else if (status === "WARN" || status === "WARNING") {
+        warnings += 1;
+      }
+
+      const severityCounters = entry.severity_counters;
+      if (severityCounters && typeof severityCounters === "object") {
+        const counters = severityCounters as Record<string, unknown>;
+        const parseCount = (key: string): number =>
+          Number.isFinite(counters[key]) ? Number(counters[key]) : 0;
+        const counterFailures =
+          parseCount("CRITICAL") + parseCount("HIGH") + parseCount("MEDIUM") + parseCount("LOW");
+        const counterWarnings = parseCount("INFO") + parseCount("TRACE");
+        severityFailures = Math.max(severityFailures, counterFailures);
+        severityWarnings = Math.max(severityWarnings, counterWarnings);
+      }
+
+      for (const value of Object.values(entry)) {
+        if (value && typeof value === "object") {
+          queue.push(value);
+        }
+      }
+    }
+
+    return {
+      passed,
+      failed: Math.max(failed, severityFailures),
+      skipped,
+      warnings: Math.max(warnings, severityWarnings)
+    };
+  } catch {
+    return undefined;
+  }
+}
+
 function extractFirstCount(output: string, patterns: RegExp[]): number | undefined {
   for (const pattern of patterns) {
     const match = output.match(pattern);
@@ -62,6 +122,8 @@ function extractComplianceMetrics(output?: string): ComplianceStatus {
   if (!output) {
     return { passed: 0, failed: 0, skipped: 0, warnings: 0 };
   }
+
+  const jsonMetrics = extractComplianceMetricsFromJson(output);
 
   const passed = extractFirstCount(output, [
     /passed checks?\s*:\s*(\d+)/i,
@@ -86,7 +148,12 @@ function extractComplianceMetrics(output?: string): ComplianceStatus {
     /warnings?\s*:\s*(\d+)/i
   ]) ?? (output.match(/\bwarning\b|\bwarn\b/gi) || []).length;
 
-  return { passed, failed, skipped, warnings };
+  return {
+    passed: Math.max(passed, jsonMetrics?.passed ?? 0),
+    failed: Math.max(failed, jsonMetrics?.failed ?? 0),
+    skipped: Math.max(skipped, jsonMetrics?.skipped ?? 0),
+    warnings: Math.max(warnings, jsonMetrics?.warnings ?? 0)
+  };
 }
 
 function generateComplianceRecommendations(framework: string, totalFailed: number): string[] {
