@@ -56,9 +56,40 @@ function countTrivyFailuresFromJson(scanOutput: string): number {
   }
 }
 
+function countKicsFailuresFromJson(scanOutput: string): number {
+  try {
+    const parsed = JSON.parse(scanOutput) as unknown;
+    if (!parsed || typeof parsed !== "object") {
+      return 0;
+    }
+
+    const root = parsed as Record<string, unknown>;
+    const severityCounters = root.severity_counters;
+    if (severityCounters && typeof severityCounters === "object") {
+      const counters = severityCounters as Record<string, unknown>;
+      const parseCount = (key: string): number =>
+        Number.isFinite(counters[key]) ? Number(counters[key]) : 0;
+      return (
+        parseCount("CRITICAL") + parseCount("HIGH") + parseCount("MEDIUM") + parseCount("LOW")
+      );
+    }
+
+    return 0;
+  } catch {
+    return 0;
+  }
+}
+
 function generateHardeningSteps(scanOutput: string, scanTool: SuggestSecurityHardeningInput["scanTool"]): string[] {
   const suggestions: string[] = [];
   const trivyJsonFailures = scanTool === "trivy" ? countTrivyFailuresFromJson(scanOutput) : 0;
+  const kicsJsonFailures = scanTool === "kics" ? countKicsFailuresFromJson(scanOutput) : 0;
+  const kicsSeverityTextFailures = scanTool === "kics"
+    ? Array.from(scanOutput.matchAll(/\b(?:critical|high|medium|low)\b\s*:\s*(\d+)/gi)).reduce(
+      (total, match) => total + Number.parseInt(match[1] ?? "0", 10),
+      0
+    )
+    : 0;
 
   const failCountMatch = scanOutput.match(
     /failed checks?\s*:\s*(\d+)|checks failed\s*:\s*(\d+)|failures?\s*:\s*(\d+)|\bfailed\s*:\s*(\d+)/i
@@ -66,7 +97,7 @@ function generateHardeningSteps(scanOutput: string, scanTool: SuggestSecurityHar
   const textFailCount = failCountMatch
     ? Number.parseInt(failCountMatch.slice(1).find((value) => value !== undefined) ?? "0", 10)
     : (scanOutput.match(/\bFAILED\b|\bfailed\b/g) || []).length;
-  const failCount = Math.max(textFailCount, trivyJsonFailures);
+  const failCount = Math.max(textFailCount, trivyJsonFailures, kicsJsonFailures, kicsSeverityTextFailures);
 
   if (failCount > 0) {
     suggestions.push(`⚠ Found ${failCount} failed checks; prioritize by severity level.`);
