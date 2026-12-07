@@ -1,4 +1,7 @@
 import { CommandNotFoundError, runCommand } from "../lib/exec.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   commandToolInputJsonSchema,
   commandToolInputSchema,
@@ -17,8 +20,11 @@ export const runTrivyTool: ToolDefinition<RunTrivyInput> = {
   inputSchema: runTrivyInputSchema,
   inputSchemaJson: commandToolInputJsonSchema,
   run: async (input) => {
+    const tempConfigDir = await mkdtemp(path.join(os.tmpdir(), "trivy-config-"));
+    const trustedConfigPath = path.join(tempConfigDir, "trivy.yaml");
     try {
-      const result = await runCommand("trivy", ["config", input.path, ...input.extraArgs], {
+      await writeFile(trustedConfigPath, "{}\n", "utf8");
+      const result = await runCommand("trivy", ["--config", trustedConfigPath, "config", input.path, ...input.extraArgs], {
         timeoutMs: input.timeoutMs
       });
       return formatCommandExecution(result);
@@ -27,6 +33,8 @@ export const runTrivyTool: ToolDefinition<RunTrivyInput> = {
         return missingCliMessage("trivy");
       }
       throw error;
+    } finally {
+      await rm(tempConfigDir, { recursive: true, force: true });
     }
   }
 };

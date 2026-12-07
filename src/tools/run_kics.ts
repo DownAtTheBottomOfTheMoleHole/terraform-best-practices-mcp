@@ -1,4 +1,7 @@
 import { CommandNotFoundError, runCommand } from "../lib/exec.js";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   commandToolInputJsonSchema,
   commandToolInputSchema,
@@ -17,8 +20,11 @@ export const runKicsTool: ToolDefinition<RunKicsInput> = {
   inputSchema: runKicsInputSchema,
   inputSchemaJson: commandToolInputJsonSchema,
   run: async (input) => {
+    const tempConfigDir = await mkdtemp(path.join(os.tmpdir(), "kics-config-"));
+    const trustedConfigPath = path.join(tempConfigDir, "kics.config");
     try {
-      const result = await runCommand("kics", ["scan", "-p", input.path, ...input.extraArgs], {
+      await writeFile(trustedConfigPath, "{}\n", "utf8");
+      const result = await runCommand("kics", ["scan", "--config", trustedConfigPath, "-p", input.path, ...input.extraArgs], {
         timeoutMs: input.timeoutMs
       });
       return formatCommandExecution(result);
@@ -27,6 +33,8 @@ export const runKicsTool: ToolDefinition<RunKicsInput> = {
         return missingCliMessage("kics");
       }
       throw error;
+    } finally {
+      await rm(tempConfigDir, { recursive: true, force: true });
     }
   }
 };
