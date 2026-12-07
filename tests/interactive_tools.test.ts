@@ -144,6 +144,26 @@ terraform {
     expect(output).toContain("- **Warnings:** 2");
   });
 
+  it("counts Trivy JSON FAIL statuses in compliance summary", async () => {
+    const output = await generateComplianceSummaryTool.run({
+      trivyOutput: JSON.stringify({
+        Results: [
+          {
+            Misconfigurations: [
+              { ID: "A", Status: "FAIL" },
+              { ID: "B", Status: "FAIL" },
+              { ID: "C", Status: "PASS" }
+            ]
+          }
+        ]
+      }),
+      complianceFramework: "general"
+    });
+
+    expect(output).toContain("- **Checks Passed:** 1");
+    expect(output).toContain("- **Checks Failed:** 2");
+  });
+
   it("detects standard failed-check wording in hardening suggestions", async () => {
     const output = await suggestSecurityHardeningTool.run({
       scanOutput: "Passed checks: 5, Failed checks: 100, Skipped checks: 0",
@@ -170,6 +190,24 @@ terraform {
     });
 
     expect(output).toContain("Found 2 failed checks");
+    expect(output).not.toContain("No obvious security issues detected");
+  });
+
+  it("counts KICS severity counters in hardening suggestions", async () => {
+    const output = await suggestSecurityHardeningTool.run({
+      scanOutput: JSON.stringify({
+        severity_counters: {
+          CRITICAL: 1,
+          HIGH: 2,
+          MEDIUM: 0,
+          LOW: 3,
+          INFO: 5
+        }
+      }),
+      scanTool: "kics"
+    });
+
+    expect(output).toContain("Found 6 failed checks");
     expect(output).not.toContain("No obvious security issues detected");
   });
 
